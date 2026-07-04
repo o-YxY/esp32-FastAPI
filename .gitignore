@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+
+# 敏感配置（含数据库密码和 IP）
+config.json
+
+# 上传的图片
+images/
+
+# 虚拟环境
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
