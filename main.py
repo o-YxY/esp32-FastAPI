@@ -482,3 +482,72 @@ async def detect_pose(file: UploadFile = File(...)):
         "image_url": image_url,
         "landmarks_count": len(landmarks)
     }
+
+# ==================== 下行控制：前端 → 服务器 → ESP32 ====================
+
+class CommandRequest(BaseModel):
+    device: str      # 设备名：light / window
+    command: str     # 指令：on / off / set_brightness / open / close
+    value: Optional[str] = None  # 参数（如亮度值 80）
+
+
+@app.post("/api/command")
+def send_command(cmd: CommandRequest):
+    """前端发送下行指令，存入数据库等待 ESP32 轮询"""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO device_commands (device, command, value, status) "
+                "VALUES (%s, %s, %s, 'pending')",
+                (cmd.device, cmd.command, cmd.value)
+            )
+            conn.commit()
+            return {"status": "success", "message": f"指令已下发到 {cmd.device}: {cmd.command}"}
+    finally:
+        conn.close()
+
+
+@app.get("/api/command/pending")
+def get_pending_command():
+    """ESP32 轮询：获取最旧的一条待执行指令"""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT id, device, command, value, created_at "
+                "FROM device_commands WHERE status='pending' "
+                "ORDER BY id ASC LIMIT 1"
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return {"status": "empty", "message": "暂无待执行指令"}
+            return {
+                "status": "success",
+                "id": row[0],
+                "device": row[1],
+                "command": row[2],
+                "value": row[3],
+                "created_at": row[4].strftime("%Y-%m-%d %H:%M:%S")
+            }
+    finally:
+        conn.close()
+
+
+@app.post("/api/command/ack/{cmd_id}")
+def ack_command(cmd_id: int):
+    """ESP32 确认指令已执行"""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE device_commands SET status='executed', executed_at=NOW() "
+                "WHERE id=%s AND status='pending'",
+                (cmd_id,)
+            )
+            conn.commit()
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="指令不存在或已执行")
+            return {"status": "success", "message": f"指令 {cmd_id} 已确认执行"}
+    finally:
+        conn.close()
